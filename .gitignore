@@ -1,0 +1,35 @@
+# Node.js dependencies
+node_modules/
+
+# Environment variables & secrets
+.env
+.env.*
+*.env
+*.env.local
+!.env.example
+
+# Uploaded documents & dynamic PDFs
+uploads/*
+!uploads/.gitkeep
+
+# Logs, audit logs & runtime traces
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+audit.log
+
+# Temporary files & runtime cache
+*.tmp
+*.bak
+data-cache/scraper-log.json
+
+# Operating System & IDE files
+.DS_Store
+.DS_Store?
+._*
+Thumbs.db
+ehthumbs.db
+.vscode/
+.idea/
+*.swp

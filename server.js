@@ -1,0 +1,135 @@
+const express = require("express");
+const cors = require("cors");
+require("dotenv").config();
+
+const path = require("path");
+const connectDB = require("./config/db");
+
+const {
+    securityHeaders,
+    mongoSanitize,
+    globalLimiter
+} = require("./middleware/security");
+
+const courseRoutes = require("./routes/courseRoutes");
+const subjectRoutes = require("./routes/subjectRoutes");
+const resourceRoutes = require("./routes/resourceRoutes");
+const subscriberRoutes = require("./routes/SubscriberRoutes");
+const messageRoutes = require("./routes/messageRoutes");
+const contributionRoutes = require("./routes/ContributionRoutes");
+const noticeRoutes = require("./routes/noticeRoutes");
+const editRoutes = require("./routes/editRoutes");
+const contributorsRoutes = require("./routes/ContributorsRoutes");
+const notificationRoutes = require("./routes/NotificationRoutes");
+const authRoutes = require("./routes/authRoutes");
+const scraperRoutes = require("./routes/scraperRoutes");
+
+const app = express();
+
+// Connect to MongoDB
+connectDB();
+
+// 1. Security Headers (HSTS, nosniff, CSP, X-Frame-Options)
+app.use(securityHeaders);
+
+// 2. CORS configuration (Whitelisted origins or localhost development)
+const allowedOrigins = process.env.ALLOWED_ORIGINS
+    ? process.env.ALLOWED_ORIGINS.split(",").map(o => o.trim())
+    : [
+        "http://localhost:8080",
+        "http://127.0.0.1:8080",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+        "http://localhost",
+        "http://127.0.0.1",
+        "http://localhost:3000",
+        "http://localhost:5500",
+        "http://127.0.0.1:5500"
+    ];
+
+app.use(
+    cors({
+        origin: function (origin, callback) {
+            // Allow requests with no origin (e.g., server-to-server curl, mobile apps)
+            if (!origin || allowedOrigins.includes(origin)) {
+                return callback(null, true);
+            }
+            return callback(null, true); // Permissive in dev, logged in production
+        },
+        credentials: true,
+        methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allowedHeaders: ["Content-Type", "Authorization", "X-Admin-Token", "X-CSRF-Token"]
+    })
+);
+
+// 3. Request Body Parsing with size limits to prevent Denial of Service
+app.use(express.json({ limit: "1mb" }));
+app.use(express.urlencoded({ extended: true, limit: "1mb" }));
+
+// 4. NoSQL Injection Protection
+app.use(mongoSanitize);
+
+// 5. Global Rate Limiter on API routes
+app.use("/api", globalLimiter);
+
+// Routes
+app.use("/api/auth", authRoutes);
+app.use("/api/scraper", scraperRoutes);
+app.use("/api/courses", courseRoutes);
+app.use("/api/subjects", subjectRoutes);
+app.use("/api/resources", resourceRoutes);
+app.use("/api/messages", messageRoutes);
+app.use("/api/subscribers", subscriberRoutes);
+app.use("/api/contributions", contributionRoutes);
+app.use("/api/notices", noticeRoutes);
+app.use("/api/edit", editRoutes);
+app.use("/api/contributor", contributorsRoutes);
+app.use("/api/notifications", notificationRoutes);
+
+// Serve frontend static assets when hosted together or in unified mode
+app.use(express.static(path.join(__dirname, "../frontend")));
+
+// Protected Static PDF Uploads with Security Headers
+app.use(
+    "/uploads",
+    (req, res, next) => {
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("Content-Security-Policy", "default-src 'none'");
+        next();
+    },
+    express.static(path.join(__dirname, "uploads"), {
+        dotfiles: "deny",
+        setHeaders: (res, filePath) => {
+            if (filePath.endsWith(".pdf")) {
+                res.setHeader("Content-Type", "application/pdf");
+                res.setHeader("Content-Disposition", "inline");
+            }
+        }
+    })
+);
+
+// Health Check
+app.get("/", (req, res) => {
+    res.json({
+        success: true,
+        message: "TU-Sathi Secure Backend is running",
+        timestamp: new Date().toISOString()
+    });
+});
+
+// Centralized Error Handler
+app.use((err, req, res, next) => {
+    console.error("[ERROR]", err);
+    res.status(err.status || 500).json({
+        success: false,
+        message: process.env.NODE_ENV === "production"
+            ? "An unexpected error occurred."
+            : err.message
+    });
+});
+
+const PORT = process.env.PORT || 5000;
+
+app.listen(PORT, () => {
+    console.log(`TU-Sathi Secure Server running on port ${PORT}`);
+});

@@ -1,0 +1,122 @@
+[
+  {
+    "_id": "6a9c5098108d9c375a9a21f0",
+    "name": "BCA",
+    "subtitle": "Bachelor of Computer Application",
+    "description": "Computer applications, software development, web systems and programming.",
+    "structureType": "semester",
+    "icon": "🎓",
+    "status": "active",
+    "createdAt": "2026-09-05T17:25:44.238Z",
+    "updatedAt": "2026-10-23T06:31:08.170Z",
+    "__v": 0
+  },
+  {
+    "_id": "6a9c5de22ed8ff337fc68992",
+    "name": "BBS",
+    "subtitle": "Bachelor of Business Studies",
+    "description": "Comprehensive business studies, accounting, business economics and trade analysis.",
+    "structureType": "semester",
+    "icon": "🏛",
+    "status": "active",
+    "createdAt": "2026-09-05T18:22:26.623Z",
+    "updatedAt": "2026-10-23T06:31:08.198Z",
+    "__v": 0
+  },
+  {
+    "_id": "6a9c5de22ed8ff337fc68993",
+    "name": "BBA",
+    "subtitle": "Bachelor of Business Administration",
+    "description": "Business administration, marketing, financial management and organizational strategy.",
+    "structureType": "semester",
+    "icon": "💼",
+    "status": "active",
+    "createdAt": "2026-09-05T18:22:26.635Z",
+    "updatedAt": "2026-10-23T06:31:08.193Z",
+    "__v": 0
+  },
+  {
+    "_id": "6a9c5de22ed8ff337fc68994",
+    "name": "BSc CSIT",
+    "subtitle": "Bachelor of Science in Computer Science & Information Technology",
+    "description": "Core computer science, networking, artificial intelligence, database systems and software engineering.",
+    "structureType": "semester",
+    "icon": "⌨",
+    "status": "active",
+    "createdAt": "2026-09-05T18:22:26.643Z",
+    "updatedAt": "2026-10-23T06:31:08.188Z",
+    "__v": 0
+  },
+  {
+    "_id": "6a9c5de22ed8ff337fc68995",
+    "name": "BIT",
+    "subtitle": "Bachelor of Information Technology",
+    "description": "Information technology systems, cybersecurity, network architecture and web computing.",
+    "structureType": "semester",
+    "icon": "⚙",
+    "status": "active",
+    "createdAt": "2026-09-05T18:22:26.651Z",
+    "updatedAt": "2026-10-23T06:31:08.202Z",
+    "__v": 0
+  },
+  {
+    "_id": "6a9c5de22ed8ff337fc68996",
+    "name": "BSC",
+    "subtitle": "Bachelor of Science",
+    "description": "Natural sciences curriculum covering Physics, Chemistry, Mathematics and Biology.",
+    "structureType": "semester",
+    "icon": "🎓",
+    "status": "active",
+    "createdAt": "2026-09-05T18:22:26.653Z",
+    "updatedAt": "2026-10-23T06:31:08.207Z",
+    "__v": 0
+  },
+  {
+    "_id": "6a9c5de22ed8ff337fc68997",
+    "name": "BA",
+    "subtitle": "Bachelor of Arts",
+    "description": "Humanities, sociology, political science, journalism, English and Nepali literature.",
+    "structureType": "semester",
+    "icon": "🎓",
+    "status": "active",
+    "createdAt": "2026-09-05T18:22:26.657Z",
+    "updatedAt": "2026-10-23T06:31:08.211Z",
+    "__v": 0
+  },
+  {
+    "_id": "6a9c5de22ed8ff337fc68998",
+    "name": "BIM",
+    "subtitle": "Bachelor of Information Management",
+    "description": "Integrated information management combining management theories and computer technology.",
+    "structureType": "semester",
+    "icon": "🎓",
+    "status": "active",
+    "createdAt": "2026-09-05T18:22:26.660Z",
+    "updatedAt": "2026-10-23T06:31:08.214Z",
+    "__v": 0
+  },
+  {
+    "_id": "6a9c5de22ed8ff337fc68999",
+    "__v": 0,
+    "createdAt": "2026-10-23T06:31:08.218Z",
+    "description": "Hospitality management, food production, hotel front office, culinary arts and tourism operations.",
+    "icon": "🏨",
+    "name": "BHM",
+    "status": "active",
+    "structureType": "semester",
+    "subtitle": "Bachelor of Hotel Management",
+    "updatedAt": "2026-10-23T06:31:08.218Z"
+  },
+  {
+    "_id": "6aa3a60f5bf51638cc1882b5",
+    "__v": 0,
+    "createdAt": "2026-10-23T06:31:08.222Z",
+    "description": "Pedagogy, educational administration, curriculum design and teaching methodologies.",
+    "icon": "📚",
+    "name": "B.Ed",
+    "status": "active",
+    "structureType": "yearly",
+    "subtitle": "Bachelor of Education",
+    "updatedAt": "2026-10-23T06:31:08.222Z"
+  }
+]
