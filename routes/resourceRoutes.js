@@ -12,6 +12,8 @@ const Subject = require("../models/Subject");
 const createNotification = require("../utils/createNotification");
 const { requireAdmin } = require("../middleware/auth");
 const { logSecurityEvent } = require("../utils/auditLogger");
+const { getFallbackResources } = require("../services/resourceFallbacks");
+
 
 const router = express.Router();
 
@@ -300,6 +302,28 @@ router.get(
                     });
 
 
+            // =========================================
+            // FALLBACK: if MongoDB returned empty,
+            // serve official TU PDFs from cache/map
+            // =========================================
+
+            if (resources.length === 0) {
+                const fallbackResources = getFallbackResources(
+                    req.query.courseId || "",
+                    req.query.subjectId || "",
+                    req.query.type || "notes"
+                );
+
+                if (fallbackResources.length > 0) {
+                    return res.status(200).json({
+                        success: true,
+                        count: fallbackResources.length,
+                        resources: fallbackResources,
+                        fallback: true
+                    });
+                }
+            }
+
             return res.status(200).json({
 
                 success: true,
@@ -319,6 +343,28 @@ router.get(
                 error
             );
 
+            // =========================================
+            // FALLBACK: MongoDB offline
+            // =========================================
+            try {
+                const fallbackResources = getFallbackResources(
+                    req.query.courseId || "",
+                    req.query.subjectId || "",
+                    req.query.type || "notes"
+                );
+
+                if (fallbackResources.length > 0) {
+                    return res.status(200).json({
+                        success: true,
+                        count: fallbackResources.length,
+                        resources: fallbackResources,
+                        fallback: true,
+                        offlineMode: true
+                    });
+                }
+            } catch (fbErr) {
+                console.error("FALLBACK ERROR:", fbErr.message);
+            }
 
             return res.status(500).json({
 
