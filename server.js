@@ -32,33 +32,52 @@ connectDB();
 // 1. Security Headers (HSTS, nosniff, CSP, X-Frame-Options)
 app.use(securityHeaders);
 
-// 2. CORS configuration (Whitelisted origins or localhost development)
-const allowedOrigins = process.env.ALLOWED_ORIGINS
-    ? process.env.ALLOWED_ORIGINS.split(",").map(o => o.trim())
-    : [
-        "http://localhost:8080",
-        "http://127.0.0.1:8080",
-        "http://localhost:8000",
-        "http://127.0.0.1:8000",
-        "http://localhost",
-        "http://127.0.0.1",
-        "http://localhost:3000",
-        "http://localhost:5500",
-        "http://127.0.0.1:5500"
-    ];
+// 2. CORS configuration (Whitelisted origins + localhost development)
+const defaultAllowedOrigins = [
+    "https://frontend-zeta-gilt-86.vercel.app",
+    "https://tusathi.edu.np",
+    "http://localhost:8080",
+    "http://127.0.0.1:8080",
+    "http://localhost:8000",
+    "http://127.0.0.1:8000",
+    "http://localhost",
+    "http://127.0.0.1",
+    "http://localhost:3000",
+    "http://localhost:5500",
+    "http://127.0.0.1:5500"
+];
+
+const envAllowedOrigins = process.env.ALLOWED_ORIGINS
+    ? process.env.ALLOWED_ORIGINS
+        .split(",")
+        .map(o => o.trim().replace(/\/+$/, ""))
+        .filter(Boolean)
+    : [];
+
+const allowedOrigins = Array.from(
+    new Set([...defaultAllowedOrigins, ...envAllowedOrigins])
+);
 
 app.use(
     cors({
         origin: function (origin, callback) {
             // Allow requests with no origin (e.g., server-to-server curl, mobile apps)
-            if (!origin || allowedOrigins.includes(origin)) {
+            if (!origin) {
                 return callback(null, true);
             }
-            return callback(null, true); // Permissive in dev, logged in production
+            const normalizedOrigin = origin.replace(/\/+$/, "");
+            if (
+                allowedOrigins.includes(normalizedOrigin) ||
+                /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(normalizedOrigin)
+            ) {
+                return callback(null, true);
+            }
+            return callback(new Error(`CORS: Origin ${origin} not allowed`));
         },
         credentials: true,
         methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allowedHeaders: ["Content-Type", "Authorization", "X-Admin-Token", "X-CSRF-Token"]
+        allowedHeaders: ["Content-Type", "Authorization", "X-Admin-Token", "X-CSRF-Token"],
+        optionsSuccessStatus: 204
     })
 );
 
@@ -93,8 +112,13 @@ app.use(express.static(path.join(__dirname, "../frontend")));
 app.use(
     "/uploads",
     (req, res, next) => {
+        res.removeHeader("X-Frame-Options");
         res.setHeader("X-Content-Type-Options", "nosniff");
-        res.setHeader("Content-Security-Policy", "default-src 'none'");
+        res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+        res.setHeader(
+            "Content-Security-Policy",
+            "default-src 'none'; frame-ancestors 'self' https://frontend-zeta-gilt-86.vercel.app http://localhost:* http://127.0.0.1:*"
+        );
         next();
     },
     express.static(path.join(__dirname, "uploads"), {

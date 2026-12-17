@@ -11,18 +11,19 @@ function securityHeaders(req, res, next) {
     res.setHeader("X-Frame-Options", "SAMEORIGIN");
     res.setHeader("X-XSS-Protection", "1; mode=block");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
     res.setHeader(
         "Strict-Transport-Security",
         "max-age=31536000; includeSubDomains; preload"
     );
     res.setHeader(
         "Content-Security-Policy",
-        "default-src 'self' http://localhost:*; " +
-        "img-src 'self' data: blob: http://localhost:*; " +
+        "default-src 'self' https://frontend-zeta-gilt-86.vercel.app https://backend-8imn.onrender.com http://localhost:*; " +
+        "img-src 'self' data: blob: https://frontend-zeta-gilt-86.vercel.app https://backend-8imn.onrender.com http://localhost:*; " +
         "font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net; " +
         "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; " +
         "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; " +
-        "frame-src 'self' blob:; " +
+        "frame-src 'self' blob: https://backend-8imn.onrender.com; " +
         "object-src 'none';"
     );
     next();
