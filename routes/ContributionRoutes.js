@@ -7,7 +7,7 @@ const fs = require("fs");
 const crypto = require("crypto");
 
 const Contribution = require("../models/Contribution");
-const Notification = require("../models/Notification");
+const Notification = require("../models/notification");
 const createNotification = require("../utils/createNotification");
 const { requireAdmin } = require("../middleware/auth");
 const { contributionLimiter } = require("../middleware/security");

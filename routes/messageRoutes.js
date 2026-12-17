@@ -2,7 +2,7 @@ const express = require("express");
 const router = express.Router();
 
 const Message = require("../models/Message");
-const Notification = require("../models/Notification");
+const Notification = require("../models/notification");
 const createNotification = require("../utils/createNotification");
 const { requireAdmin } = require("../middleware/auth");
 const { messageLimiter } = require("../middleware/security");

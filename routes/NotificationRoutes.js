@@ -1,7 +1,7 @@
 const express = require("express");
 const router = express.Router();
 
-const Notification = require("../models/Notification");
+const Notification = require("../models/notification");
 const { requireAdmin } = require("../middleware/auth");
 
 // All notification routes are administrative
