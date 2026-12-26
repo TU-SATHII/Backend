@@ -58,7 +58,8 @@ const contributionSchema = new mongoose.Schema(
             enum: [
                 "notes",
                 "syllabus",
-                "papers"
+                "papers",
+                "old_questions"
             ]
         },
 

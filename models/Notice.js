@@ -6,20 +6,41 @@ const noticeSchema = new mongoose.Schema(
             type: String,
             required: true,
             trim: true,
-            maxlength: 200
+            maxlength: 250
         },
 
         description: {
             type: String,
             required: true,
             trim: true,
-            maxlength: 500
+            maxlength: 1000
         },
 
         link: {
             type: String,
             required: true,
             trim: true
+        },
+
+        faculty: {
+            type: String,
+            default: "All",
+            trim: true,
+            maxlength: 100
+        },
+
+        category: {
+            type: String,
+            default: "Notice",
+            trim: true,
+            maxlength: 50
+        },
+
+        source: {
+            type: String,
+            default: "Tribhuvan University",
+            trim: true,
+            maxlength: 100
         },
 
         date: {

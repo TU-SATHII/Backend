@@ -6,8 +6,13 @@ const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
 
+const mongoose = require("mongoose");
 const Contribution = require("../models/Contribution");
+const Course = require("../models/Course");
+const Subject = require("../models/Subject");
+const Resource = require("../models/Resource");
 const Notification = require("../models/notification");
+const slugify = require("../utils/slugify");
 const createNotification = require("../utils/createNotification");
 const { requireAdmin } = require("../middleware/auth");
 const { contributionLimiter } = require("../middleware/security");
@@ -284,7 +289,8 @@ router.post(
             const allowedTypes = [
                 "notes",
                 "syllabus",
-                "papers"
+                "papers",
+                "old_questions"
             ];
 
             if (!allowedTypes.includes(type)) {
@@ -741,12 +747,88 @@ router.patch(
                 );
             } catch (e) {}
 
+            // Auto-publish approved contribution as an active Resource so it appears on the subject page
+            let publishedResource = null;
+            try {
+                const existing = await Resource.findOne({ contributionId: contribution._id });
+                if (!existing) {
+                    const escapeRx = v => String(v).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+                    // Resolve course by ID, slug, or name
+                    let courseDoc = null;
+                    if (mongoose.Types.ObjectId.isValid(contribution.course)) {
+                        courseDoc = await Course.findById(contribution.course);
+                    }
+                    if (!courseDoc) {
+                        courseDoc = await Course.findOne({
+                            $or: [
+                                { slug: slugify(contribution.course) },
+                                { name: new RegExp("^" + escapeRx(contribution.course) + "$", "i") }
+                            ]
+                        });
+                    }
+
+                    // Resolve subject by ID, slug, or name
+                    let subjectDoc = null;
+                    if (mongoose.Types.ObjectId.isValid(contribution.subject)) {
+                        subjectDoc = await Subject.findById(contribution.subject);
+                    }
+                    if (!subjectDoc) {
+                        const subjFilter = { status: "active" };
+                        if (courseDoc) subjFilter.courseId = courseDoc._id;
+                        subjectDoc = await Subject.findOne({
+                            ...subjFilter,
+                            $or: [
+                                { slug: slugify(contribution.subject) },
+                                { name: new RegExp("^" + escapeRx(contribution.subject) + "$", "i") }
+                            ]
+                        });
+                        if (!subjectDoc) {
+                            const candidates = await Subject.find(subjFilter);
+                            subjectDoc = candidates.find(s => slugify(s.name) === slugify(contribution.subject));
+                        }
+                    }
+
+                    if (subjectDoc) {
+                        const finalCourseId = courseDoc ? courseDoc._id : subjectDoc.courseId;
+                        const filePath = contribution.file?.path
+                            ? "/" + String(contribution.file.path).replace(/^\/+/, "").replace(/\\/g, "/")
+                            : "";
+
+                        if (filePath) {
+                            publishedResource = await Resource.create({
+                                courseId: finalCourseId,
+                                subjectId: subjectDoc._id,
+                                level: Number(contribution.period) || subjectDoc.level || 1,
+                                type: contribution.type || "notes",
+                                title: contribution.title,
+                                description: contribution.message || `Contributed by ${contribution.name}${contribution.college ? " (" + contribution.college + ")" : ""}`,
+                                fileName: contribution.file?.originalName || contribution.file?.fileName || "contributed-note.pdf",
+                                filePath,
+                                isExternal: false,
+                                source: "contributor",
+                                contributorName: contribution.name,
+                                contributionId: contribution._id,
+                                status: "active"
+                            });
+                        }
+                    }
+                } else {
+                    publishedResource = existing;
+                }
+            } catch (pubErr) {
+                console.warn("AUTO-PUBLISH CONTRIBUTION WARNING:", pubErr.message);
+            }
+
             return res.status(200).json({
 
                 success: true,
 
-                message:
-                    "Contribution approved successfully.",
+                message: publishedResource
+                    ? "Contribution approved and published to the subject page!"
+                    : "Contribution approved successfully (note: link manually to a subject if it was not auto-matched).",
+
+                publishedResource,
 
                 data:
                     contribution

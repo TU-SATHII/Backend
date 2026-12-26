@@ -18,13 +18,14 @@ function securityHeaders(req, res, next) {
     );
     res.setHeader(
         "Content-Security-Policy",
-        "default-src 'self' https://frontend-zeta-gilt-86.vercel.app https://backend-8imn.onrender.com http://localhost:*; " +
-        "img-src 'self' data: blob: https://frontend-zeta-gilt-86.vercel.app https://backend-8imn.onrender.com http://localhost:*; " +
+        "default-src 'self' https://frontend-zeta-gilt-86.vercel.app https://backend-8imn.onrender.com http://localhost:* http://127.0.0.1:*; " +
+        "img-src 'self' data: blob: https://frontend-zeta-gilt-86.vercel.app https://backend-8imn.onrender.com http://localhost:* http://127.0.0.1:*; " +
         "font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net; " +
         "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; " +
         "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; " +
-        "frame-src 'self' blob: https://backend-8imn.onrender.com; " +
-        "object-src 'none';"
+        "frame-src 'self' blob: https://backend-8imn.onrender.com https://portal.tu.edu.np https://iost.tu.edu.np http://localhost:* http://127.0.0.1:*; " +
+        "connect-src 'self' https://backend-8imn.onrender.com https://portal.tu.edu.np https://iost.tu.edu.np http://localhost:* http://127.0.0.1:*; " +
+        "object-src 'self' blob:;"
     );
     next();
 }

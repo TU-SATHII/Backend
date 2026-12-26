@@ -25,7 +25,8 @@ const resourceSchema = new mongoose.Schema(
             enum: [
                 "notes",
                 "syllabus",
-                "papers"
+                "papers",
+                "old_questions"
             ],
             required: true
         },
@@ -33,6 +34,18 @@ const resourceSchema = new mongoose.Schema(
         title: {
             type: String,
             required: true,
+            trim: true
+        },
+
+        description: {
+            type: String,
+            default: "",
+            trim: true
+        },
+
+        year: {
+            type: String,
+            default: "",
             trim: true
         },
 
@@ -44,6 +57,34 @@ const resourceSchema = new mongoose.Schema(
         filePath: {
             type: String,
             required: true
+        },
+
+        isExternal: {
+            type: Boolean,
+            default: false
+        },
+
+        source: {
+            type: String,
+            enum: ["admin", "contributor", "tu-official"],
+            default: "admin"
+        },
+
+        contributorName: {
+            type: String,
+            default: "",
+            trim: true
+        },
+
+        contributionId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "Contribution",
+            default: null
+        },
+
+        chapterId: {
+            type: mongoose.Schema.Types.ObjectId,
+            default: null
         },
 
         status: {

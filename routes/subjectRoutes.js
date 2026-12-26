@@ -1,62 +1,145 @@
 const express = require("express");
 const mongoose = require("mongoose");
+const multer = require("multer");
+const path = require("path");
+const fs = require("fs");
+const crypto = require("crypto");
 
 const Subject = require("../models/Subject");
 const Course = require("../models/Course");
+const slugify = require("../utils/slugify");
 const { requireAdmin } = require("../middleware/auth");
 const { logSecurityEvent } = require("../utils/auditLogger");
 
 const router = express.Router();
 
-
 // ==========================================================
-// ESCAPE REGEX
+// HELPERS
 // ==========================================================
-
 function escapeRegex(value) {
-    return String(value).replace(
-        /[.*+?^${}()|[\]\\]/g,
-        "\\$&"
-    );
+    return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-
-const fs = require("fs");
-const path = require("path");
+function normalizeSubject(doc) {
+    const obj = doc && doc.toObject ? doc.toObject() : { ...doc };
+    obj.slug = obj.slug || slugify(obj.name);
+    if (!Array.isArray(obj.chapters)) {
+        obj.chapters = [];
+    } else {
+        obj.chapters = obj.chapters
+            .map(ch => ({
+                ...ch,
+                slug: ch.slug || slugify(ch.title)
+            }))
+            .sort((a, b) => (a.order || a.number || 0) - (b.order || b.number || 0));
+    }
+    return obj;
+}
 
 function getFallbackSubjects() {
     try {
         const seedPath = path.join(__dirname, "../seeds/subjects.json");
         if (fs.existsSync(seedPath)) {
-            return JSON.parse(fs.readFileSync(seedPath, "utf8"));
+            return JSON.parse(fs.readFileSync(seedPath, "utf8")).map(normalizeSubject);
         }
     } catch (_) {}
     return [];
 }
 
 // ==========================================================
-// GET ALL SUBJECTS
+// MULTER FOR CHAPTER PDF UPLOAD
+// ==========================================================
+const uploadDir = path.join(__dirname, "../uploads/chapters");
+if (!fs.existsSync(uploadDir)) {
+    fs.mkdirSync(uploadDir, { recursive: true });
+}
+
+function verifyPdfMagicBytes(filePath) {
+    try {
+        const buffer = Buffer.alloc(5);
+        const fd = fs.openSync(filePath, "r");
+        fs.readSync(fd, buffer, 0, 5, 0);
+        fs.closeSync(fd);
+        return buffer.toString("utf8") === "%PDF-";
+    } catch {
+        return false;
+    }
+}
+
+const chapterStorage = multer.diskStorage({
+    destination: (req, file, cb) => cb(null, uploadDir),
+    filename: (req, file, cb) => {
+        cb(null, `chapter-${Date.now()}-${crypto.randomBytes(6).toString("hex")}.pdf`);
+    }
+});
+
+const uploadChapterPdf = multer({
+    storage: chapterStorage,
+    fileFilter: (req, file, cb) => {
+        const ext = path.extname(file.originalname).toLowerCase();
+        if (file.mimetype === "application/pdf" && ext === ".pdf") {
+            cb(null, true);
+        } else {
+            cb(new Error("Only PDF files are allowed."));
+        }
+    },
+    limits: { fileSize: 15 * 1024 * 1024 }
+});
+
+async function resolveCourse(courseParam) {
+    if (!courseParam) return null;
+    const raw = String(courseParam).trim();
+    if (mongoose.Types.ObjectId.isValid(raw)) {
+        const byId = await Course.findById(raw);
+        if (byId) return byId;
+    }
+    return Course.findOne({
+        $or: [
+            { slug: raw.toLowerCase() },
+            { slug: slugify(raw) },
+            { name: new RegExp("^" + escapeRegex(raw) + "$", "i") }
+        ]
+    });
+}
+
+// ==========================================================
+// GET ALL SUBJECTS (supports ?courseId=, ?course=, ?level=, ?search=)
 // GET /api/subjects
 // ==========================================================
-
 router.get("/", async (req, res) => {
-
     try {
+        const filter = { status: "active" };
 
-        let subjects = await Subject.find({
-            status: "active"
-        })
-            .populate(
-                "courseId",
-                "name structureType"
-            )
-            .sort({
-                level: 1,
-                name: 1
-            });
+        const courseParam = req.query.courseId || req.query.course;
+        if (courseParam) {
+            const course = await resolveCourse(courseParam);
+            if (course) {
+                filter.courseId = course._id;
+            } else if (mongoose.Types.ObjectId.isValid(courseParam)) {
+                filter.courseId = courseParam;
+            }
+        }
 
-        if (!subjects || subjects.length === 0) {
+        if (req.query.level || req.query.semester) {
+            const lvl = Number(req.query.level || req.query.semester);
+            if (Number.isInteger(lvl) && lvl >= 1) {
+                filter.level = lvl;
+            }
+        }
+
+        if (req.query.search && req.query.search.trim()) {
+            const rx = new RegExp(escapeRegex(req.query.search.trim()), "i");
+            filter.$or = [{ name: rx }, { code: rx }, { slug: rx }];
+        }
+
+        let subjects = await Subject.find(filter)
+            .populate("courseId", "name slug structureType icon")
+            .sort({ level: 1, name: 1 });
+
+        if ((!subjects || subjects.length === 0) && !req.query.courseId && !req.query.course && !req.query.search) {
             subjects = getFallbackSubjects();
+        } else {
+            subjects = subjects.map(normalizeSubject);
         }
 
         return res.json({
@@ -64,16 +147,9 @@ router.get("/", async (req, res) => {
             count: subjects.length,
             subjects
         });
-
     } catch (error) {
-
-        console.warn(
-            "GET ALL SUBJECTS FALLBACK:",
-            error.message
-        );
-
+        console.warn("GET ALL SUBJECTS FALLBACK:", error.message);
         const fallback = getFallbackSubjects();
-
         return res.json({
             success: true,
             count: fallback.length,
@@ -83,63 +159,77 @@ router.get("/", async (req, res) => {
     }
 });
 
-
 // ==========================================================
-// GET SUBJECTS BY COURSE + SEMESTER/YEAR
-//
-// FRONTEND:
-// /api/subjects/course/:courseId/semester/:semester
-//
-// DATABASE:
-// level
-//
-// Example:
-// /api/subjects/course/6a8446622d58437e786896fb/semester/1
-//
-// This will search:
-// level: 1
+// GET SUBJECT BY SLUG (supports ?course=<idOrSlug>&level=<n>)
+// GET /api/subjects/slug/:slug
 // ==========================================================
-
-// ==========================================================
-// GET SUBJECTS BY COURSE + SEMESTER/YEAR
-//
-// Supports:
-// - /api/subjects/course/:courseId/semester/:semester
-// - /api/subjects/course/:courseId/level/:level
-// Supports both ObjectId and course name/slug for :courseId
-// ==========================================================
-
-const getSubjectsByCourseAndPeriod = async (req, res) => {
+router.get("/slug/:slug", async (req, res) => {
     try {
-        const {
-            courseId,
-            semester,
-            level
-        } = req.params;
+        const rawSlug = String(req.params.slug || "").trim().toLowerCase();
+        const normalizedSlug = slugify(rawSlug);
+        const filter = { status: "active" };
 
-        const periodParam = semester || level;
-
-        console.log("SUBJECT REQUEST for course:", courseId, "period:", periodParam);
-
-        let course = null;
-
-        // Try find by ObjectId if valid
-        if (mongoose.Types.ObjectId.isValid(courseId)) {
-            course = await Course.findById(courseId);
+        const courseParam = req.query.course || req.query.courseId;
+        if (courseParam) {
+            const course = await resolveCourse(courseParam);
+            if (course) filter.courseId = course._id;
         }
 
-        // Also search by name or slug if not found by ID
-        if (!course) {
-            course = await Course.findOne({
-                $or: [
-                    { name: new RegExp("^" + escapeRegex(courseId) + "$", "i") },
-                    { slug: new RegExp("^" + escapeRegex(courseId) + "$", "i") }
-                ]
+        if (req.query.level || req.query.semester) {
+            const lvl = Number(req.query.level || req.query.semester);
+            if (Number.isInteger(lvl) && lvl >= 1) filter.level = lvl;
+        }
+
+        let subject = await Subject.findOne({
+            ...filter,
+            $or: [
+                { slug: rawSlug },
+                { slug: normalizedSlug },
+                { code: new RegExp("^" + escapeRegex(rawSlug) + "$", "i") }
+            ]
+        }).populate("courseId", "name slug subtitle structureType icon");
+
+        // Fallback: match by slugified name in case older DB record lacks slug field
+        if (!subject) {
+            const candidates = await Subject.find(filter)
+                .populate("courseId", "name slug subtitle structureType icon");
+            subject = candidates.find(s =>
+                slugify(s.name) === normalizedSlug ||
+                (s.code && slugify(s.code) === normalizedSlug)
+            );
+        }
+
+        if (!subject) {
+            return res.status(404).json({
+                success: false,
+                message: "Subject not found"
             });
         }
 
+        return res.json({
+            success: true,
+            subject: normalizeSubject(subject)
+        });
+    } catch (error) {
+        console.error("GET SUBJECT BY SLUG ERROR:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to fetch subject",
+            error: error.message
+        });
+    }
+});
+
+// ==========================================================
+// GET SUBJECTS BY COURSE + SEMESTER/YEAR
+// ==========================================================
+const getSubjectsByCourseAndPeriod = async (req, res) => {
+    try {
+        const { courseId, semester, level } = req.params;
+        const periodParam = semester || level;
+
+        const course = await resolveCourse(courseId);
         if (!course) {
-            console.error("COURSE NOT FOUND:", courseId);
             return res.status(404).json({
                 success: false,
                 message: "Course not found"
@@ -147,7 +237,6 @@ const getSubjectsByCourseAndPeriod = async (req, res) => {
         }
 
         const selectedLevel = Number(periodParam);
-
         if (!Number.isInteger(selectedLevel) || selectedLevel < 1) {
             return res.status(400).json({
                 success: false,
@@ -155,30 +244,25 @@ const getSubjectsByCourseAndPeriod = async (req, res) => {
             });
         }
 
-        // Find subjects in database
         const subjects = await Subject.find({
             courseId: course._id,
             level: selectedLevel,
             status: "active"
-        }).sort({
-            name: 1
-        });
-
-        console.log("SUBJECTS FOUND for", course.name, "level", selectedLevel, ":", subjects.length);
+        }).sort({ name: 1 });
 
         return res.json({
             success: true,
             course: {
                 _id: course._id,
                 name: course.name,
+                slug: course.slug || slugify(course.name),
                 structureType: course.structureType
             },
             semester: selectedLevel,
             level: selectedLevel,
             count: subjects.length,
-            subjects
+            subjects: subjects.map(normalizeSubject)
         });
-
     } catch (error) {
         console.error("GET SUBJECTS BY COURSE/LEVEL ERROR:", error);
         return res.status(500).json({
@@ -191,677 +275,480 @@ const getSubjectsByCourseAndPeriod = async (req, res) => {
 
 router.get("/course/:courseId/semester/:semester", getSubjectsByCourseAndPeriod);
 router.get("/course/:courseId/level/:level", getSubjectsByCourseAndPeriod);
-router.get("/course/:courseId/level/:semester", getSubjectsByCourseAndPeriod);
 
+// ==========================================================
+// GET SINGLE SUBJECT BY ID OR SLUG
+// GET /api/subjects/:idOrSlug
+// ==========================================================
+router.get("/:idOrSlug", async (req, res) => {
+    try {
+        const param = String(req.params.idOrSlug || "").trim();
+        let subject = null;
+
+        if (mongoose.Types.ObjectId.isValid(param)) {
+            subject = await Subject.findById(param)
+                .populate("courseId", "name slug subtitle structureType icon");
+        }
+
+        if (!subject) {
+            const normalized = slugify(param);
+            subject = await Subject.findOne({
+                status: "active",
+                $or: [{ slug: param.toLowerCase() }, { slug: normalized }]
+            }).populate("courseId", "name slug subtitle structureType icon");
+
+            if (!subject) {
+                const all = await Subject.find({ status: "active" })
+                    .populate("courseId", "name slug subtitle structureType icon");
+                subject = all.find(s => slugify(s.name) === normalized);
+            }
+        }
+
+        if (!subject) {
+            return res.status(404).json({
+                success: false,
+                message: "Subject not found"
+            });
+        }
+
+        return res.json({
+            success: true,
+            subject: normalizeSubject(subject)
+        });
+    } catch (error) {
+        console.error("GET SINGLE SUBJECT ERROR:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to fetch subject",
+            error: error.message
+        });
+    }
+});
+
+// ==========================================================
+// CHAPTERS CRUD
+// ==========================================================
+
+// GET /api/subjects/:id/chapters
+router.get("/:id/chapters", async (req, res) => {
+    try {
+        const param = String(req.params.id || "").trim();
+        let subject = mongoose.Types.ObjectId.isValid(param)
+            ? await Subject.findById(param)
+            : await Subject.findOne({ slug: slugify(param), status: "active" });
+
+        if (!subject) {
+            return res.status(404).json({ success: false, message: "Subject not found" });
+        }
+
+        const normalized = normalizeSubject(subject);
+        return res.json({
+            success: true,
+            subjectId: normalized._id,
+            subjectName: normalized.name,
+            count: normalized.chapters.length,
+            chapters: normalized.chapters
+        });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: error.message });
+    }
+});
+
+// POST /api/subjects/:id/chapters (ADMIN ONLY)
+router.post("/:id/chapters", requireAdmin, uploadChapterPdf.single("pdf"), async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            if (req.file) fs.unlink(req.file.path, () => {});
+            return res.status(400).json({ success: false, message: "Invalid subject ID" });
+        }
+
+        const subject = await Subject.findById(req.params.id);
+        if (!subject) {
+            if (req.file) fs.unlink(req.file.path, () => {});
+            return res.status(404).json({ success: false, message: "Subject not found" });
+        }
+
+        if (req.file && !verifyPdfMagicBytes(req.file.path)) {
+            fs.unlink(req.file.path, () => {});
+            return res.status(400).json({ success: false, message: "Invalid PDF file." });
+        }
+
+        const { number, title, summary, content, pdfUrl, order } = req.body;
+        if (!title || !String(title).trim()) {
+            if (req.file) fs.unlink(req.file.path, () => {});
+            return res.status(400).json({ success: false, message: "Chapter title is required." });
+        }
+
+        const chapterNumber = Number(number) || (subject.chapters.length + 1);
+        let finalPdfUrl = pdfUrl ? String(pdfUrl).trim() : "";
+        if (req.file) {
+            finalPdfUrl = `/uploads/chapters/${req.file.filename}`;
+        }
+
+        const cleanTitle = String(title).trim();
+        subject.chapters.push({
+            number: chapterNumber,
+            title: cleanTitle,
+            slug: slugify(cleanTitle),
+            summary: summary ? String(summary).trim() : "",
+            content: content ? String(content) : "",
+            pdfUrl: finalPdfUrl,
+            order: Number(order) || chapterNumber
+        });
+
+        await subject.save();
+        const created = subject.chapters[subject.chapters.length - 1];
+
+        await logSecurityEvent({
+            action: "CREATE_CHAPTER",
+            actor: "admin",
+            ip: req.ip,
+            details: { subjectId: subject._id, chapterTitle: cleanTitle }
+        });
+
+        return res.status(201).json({
+            success: true,
+            message: "Chapter added successfully.",
+            chapter: created,
+            chapters: normalizeSubject(subject).chapters
+        });
+    } catch (error) {
+        if (req.file) fs.unlink(req.file.path, () => {});
+        console.error("ADD CHAPTER ERROR:", error);
+        return res.status(500).json({ success: false, message: "Failed to add chapter", error: error.message });
+    }
+});
+
+// PUT /api/subjects/:id/chapters/:chapterId (ADMIN ONLY)
+router.put("/:id/chapters/:chapterId", requireAdmin, uploadChapterPdf.single("pdf"), async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            if (req.file) fs.unlink(req.file.path, () => {});
+            return res.status(400).json({ success: false, message: "Invalid subject ID" });
+        }
+
+        const subject = await Subject.findById(req.params.id);
+        if (!subject) {
+            if (req.file) fs.unlink(req.file.path, () => {});
+            return res.status(404).json({ success: false, message: "Subject not found" });
+        }
+
+        const chapter = subject.chapters.id(req.params.chapterId);
+        if (!chapter) {
+            if (req.file) fs.unlink(req.file.path, () => {});
+            return res.status(404).json({ success: false, message: "Chapter not found" });
+        }
+
+        if (req.file && !verifyPdfMagicBytes(req.file.path)) {
+            fs.unlink(req.file.path, () => {});
+            return res.status(400).json({ success: false, message: "Invalid PDF file." });
+        }
+
+        const { number, title, summary, content, pdfUrl, order } = req.body;
+        if (number !== undefined) chapter.number = Number(number) || chapter.number;
+        if (title !== undefined && String(title).trim()) {
+            chapter.title = String(title).trim();
+            chapter.slug = slugify(chapter.title);
+        }
+        if (summary !== undefined) chapter.summary = String(summary).trim();
+        if (content !== undefined) chapter.content = String(content);
+        if (order !== undefined) chapter.order = Number(order) || chapter.number;
+        if (req.file) {
+            chapter.pdfUrl = `/uploads/chapters/${req.file.filename}`;
+        } else if (pdfUrl !== undefined) {
+            chapter.pdfUrl = String(pdfUrl).trim();
+        }
+
+        await subject.save();
+
+        return res.json({
+            success: true,
+            message: "Chapter updated successfully.",
+            chapter,
+            chapters: normalizeSubject(subject).chapters
+        });
+    } catch (error) {
+        if (req.file) fs.unlink(req.file.path, () => {});
+        console.error("UPDATE CHAPTER ERROR:", error);
+        return res.status(500).json({ success: false, message: "Failed to update chapter", error: error.message });
+    }
+});
+
+// DELETE /api/subjects/:id/chapters/:chapterId (ADMIN ONLY)
+router.delete("/:id/chapters/:chapterId", requireAdmin, async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(400).json({ success: false, message: "Invalid subject ID" });
+        }
+
+        const subject = await Subject.findById(req.params.id);
+        if (!subject) {
+            return res.status(404).json({ success: false, message: "Subject not found" });
+        }
+
+        const chapter = subject.chapters.id(req.params.chapterId);
+        if (!chapter) {
+            return res.status(404).json({ success: false, message: "Chapter not found" });
+        }
+
+        // Remove local uploaded PDF if exists
+        if (chapter.pdfUrl && chapter.pdfUrl.startsWith("/uploads/chapters/")) {
+            const fullPath = path.join(__dirname, "..", chapter.pdfUrl.replace(/^\/+/, ""));
+            if (fs.existsSync(fullPath)) fs.unlink(fullPath, () => {});
+        }
+
+        chapter.deleteOne();
+        await subject.save();
+
+        return res.json({
+            success: true,
+            message: "Chapter deleted successfully.",
+            chapters: normalizeSubject(subject).chapters
+        });
+    } catch (error) {
+        console.error("DELETE CHAPTER ERROR:", error);
+        return res.status(500).json({ success: false, message: "Failed to delete chapter", error: error.message });
+    }
+});
 
 // ==========================================================
 // ADD SUBJECT (ADMIN ONLY)
 // POST /api/subjects
 // ==========================================================
-
 router.post("/", requireAdmin, async (req, res) => {
-
     try {
-
         const {
             courseId,
             name,
+            slug,
             code,
             description,
             semester,
             level
         } = req.body;
 
-
-        // ==================================================
-        // VALIDATION
-        // ==================================================
-
-        if (
-            !courseId ||
-            !name
-        ) {
-
+        if (!courseId || !name) {
             return res.status(400).json({
                 success: false,
-                message:
-                    "Course and subject name are required"
+                message: "Course and subject name are required"
             });
         }
 
-
-        // ==================================================
-        // VALIDATE COURSE ID
-        // ==================================================
-
-        if (
-            !mongoose.Types.ObjectId.isValid(
-                courseId
-            )
-        ) {
-
+        if (!mongoose.Types.ObjectId.isValid(courseId)) {
             return res.status(400).json({
                 success: false,
-                message:
-                    "Invalid course ID"
+                message: "Invalid course ID"
             });
         }
 
-
-        // ==================================================
-        // USE LEVEL
-        //
-        // If frontend sends level -> use level
-        // If frontend sends semester -> use semester
-        // ==================================================
-
-        const selectedLevel =
-            Number(
-                level ||
-                semester
-            );
-
-
-        if (
-            !Number.isInteger(
-                selectedLevel
-            ) ||
-            selectedLevel < 1
-        ) {
-
+        const selectedLevel = Number(level || semester);
+        if (!Number.isInteger(selectedLevel) || selectedLevel < 1) {
             return res.status(400).json({
                 success: false,
-                message:
-                    "Valid year/semester is required"
+                message: "Valid year/semester is required"
             });
         }
 
-
-        // ==================================================
-        // FIND COURSE
-        // ==================================================
-
-        const course =
-            await Course.findById(
-                courseId
-            );
-
-
+        const course = await Course.findById(courseId);
         if (!course) {
-
             return res.status(404).json({
                 success: false,
-                message:
-                    "Course not found"
+                message: "Course not found"
             });
         }
 
+        const structureType = String(course.structureType || "").trim().toLowerCase();
+        const maxLevel = (structureType === "yearly" || structureType === "year") ? 4 : 8;
 
-        // ==================================================
-        // STRUCTURE TYPE
-        // ==================================================
-
-        const structureType =
-            String(
-                course.structureType || ""
-            )
-                .trim()
-                .toLowerCase();
-
-
-        // ==================================================
-        // MAX LEVEL
-        // ==================================================
-
-        const maxLevel =
-            (
-                structureType === "yearly" ||
-                structureType === "year"
-            )
-                ? 4
-                : 8;
-
-
-        if (
-            selectedLevel >
-            maxLevel
-        ) {
-
+        if (selectedLevel > maxLevel) {
             return res.status(400).json({
-
                 success: false,
-
-                message:
-                    (
-                        structureType === "yearly" ||
-                        structureType === "year"
-                    )
-                        ? "Year must be between 1 and 4"
-                        : "Semester must be between 1 and 8"
-
+                message: (structureType === "yearly" || structureType === "year")
+                    ? "Year must be between 1 and 4"
+                    : "Semester must be between 1 and 8"
             });
         }
 
-
-        // ==================================================
-        // CLEAN NAME
-        // ==================================================
-
-        const cleanName =
-            String(name).trim();
-
-
+        const cleanName = String(name).trim();
         if (!cleanName) {
-
             return res.status(400).json({
                 success: false,
-                message:
-                    "Subject name is required"
+                message: "Subject name is required"
             });
         }
 
-
-        // ==================================================
-        // DUPLICATE CHECK
-        // ==================================================
-
-        const existingSubject =
-            await Subject.findOne({
-
-                courseId:
-                    course._id,
-
-                level:
-                    selectedLevel,
-
-                status:
-                    "active",
-
-                name: {
-                    $regex:
-                        `^${escapeRegex(
-                            cleanName
-                        )}$`,
-                    $options: "i"
-                }
-
-            });
-
-
-        if (existingSubject) {
-
-            return res.status(400).json({
-                success: false,
-                message:
-                    "This subject already exists in this year/semester"
-            });
-        }
-
-
-        // ==================================================
-        // CREATE SUBJECT
-        // ==================================================
-
-        const subject =
-            new Subject({
-
-                courseId:
-                    course._id,
-
-                name:
-                    cleanName,
-
-                code:
-                    code
-                        ? String(code).trim()
-                        : "",
-
-                description:
-                    description
-                        ? String(description).trim()
-                        : "",
-
-                level:
-                    selectedLevel,
-
-                status:
-                    "active"
-
-            });
-
-
-        // ==================================================
-        // SAVE
-        // ==================================================
-
-        const savedSubject =
-            await subject.save();
-
-
-        // ==================================================
-        // RESPONSE
-        // ==================================================
-
-        return res.status(201).json({
-
-            success: true,
-
-            message:
-                "Subject added successfully",
-
-            subject:
-                savedSubject
-
+        const existingSubject = await Subject.findOne({
+            courseId: course._id,
+            level: selectedLevel,
+            status: "active",
+            name: { $regex: `^${escapeRegex(cleanName)}$`, $options: "i" }
         });
 
+        if (existingSubject) {
+            return res.status(400).json({
+                success: false,
+                message: "This subject already exists in this year/semester"
+            });
+        }
 
+        const subject = new Subject({
+            courseId: course._id,
+            name: cleanName,
+            slug: slug ? slugify(slug) : slugify(cleanName),
+            code: code ? String(code).trim() : "",
+            description: description ? String(description).trim() : "",
+            level: selectedLevel,
+            chapters: [],
+            status: "active"
+        });
+
+        const savedSubject = await subject.save();
+
+        await logSecurityEvent({
+            action: "CREATE_SUBJECT",
+            actor: "admin",
+            ip: req.ip,
+            details: { subjectId: savedSubject._id, name: savedSubject.name }
+        });
+
+        return res.status(201).json({
+            success: true,
+            message: "Subject added successfully",
+            subject: normalizeSubject(savedSubject)
+        });
     } catch (error) {
-
-        console.error(
-            "ADD SUBJECT ERROR:",
-            error
-        );
-
+        console.error("ADD SUBJECT ERROR:", error);
         return res.status(500).json({
-
             success: false,
-
-            message:
-                "Failed to add subject",
-
-            error:
-                error.message
-
+            message: "Failed to add subject",
+            error: error.message
         });
     }
 });
-
 
 // ==========================================================
 // UPDATE SUBJECT (ADMIN ONLY)
 // PUT /api/subjects/:id
 // ==========================================================
-
-router.put(
-    "/:id",
-    requireAdmin,
-    async (req, res) => {
-
-        try {
-
-            const {
-                courseId,
-                semester,
-                level,
-                name,
-                code,
-                description
-            } = req.body;
-
-
-            // ==================================================
-            // VALIDATE SUBJECT ID
-            // ==================================================
-
-            if (
-                !mongoose.Types.ObjectId.isValid(
-                    req.params.id
-                )
-            ) {
-
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        "Invalid subject ID"
-                });
-            }
-
-
-            // ==================================================
-            // FIND SUBJECT
-            // ==================================================
-
-            const subject =
-                await Subject.findById(
-                    req.params.id
-                );
-
-
-            if (!subject) {
-
-                return res.status(404).json({
-                    success: false,
-                    message:
-                        "Subject not found"
-                });
-            }
-
-
-            // ==================================================
-            // COURSE ID
-            // ==================================================
-
-            const finalCourseId =
-                courseId ||
-                subject.courseId;
-
-
-            if (
-                !mongoose.Types.ObjectId.isValid(
-                    finalCourseId
-                )
-            ) {
-
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        "Invalid course ID"
-                });
-            }
-
-
-            // ==================================================
-            // FIND COURSE
-            // ==================================================
-
-            const course =
-                await Course.findById(
-                    finalCourseId
-                );
-
-
-            if (!course) {
-
-                return res.status(404).json({
-                    success: false,
-                    message:
-                        "Course not found"
-                });
-            }
-
-
-            // ==================================================
-            // NAME
-            // ==================================================
-
-            if (
-                !name ||
-                !String(name).trim()
-            ) {
-
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        "Subject name is required"
-                });
-            }
-
-
-            const cleanName =
-                String(name).trim();
-
-
-            // ==================================================
-            // LEVEL
-            // ==================================================
-
-            const selectedLevel =
-                Number(
-                    level ||
-                    semester
-                );
-
-
-            if (
-                !Number.isInteger(
-                    selectedLevel
-                ) ||
-                selectedLevel < 1
-            ) {
-
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        "Valid year/semester is required"
-                });
-            }
-
-
-            // ==================================================
-            // STRUCTURE TYPE
-            // ==================================================
-
-            const structureType =
-                String(
-                    course.structureType || ""
-                )
-                    .trim()
-                    .toLowerCase();
-
-
-            const maxLevel =
-                (
-                    structureType === "yearly" ||
-                    structureType === "year"
-                )
-                    ? 4
-                    : 8;
-
-
-            if (
-                selectedLevel >
-                maxLevel
-            ) {
-
-                return res.status(400).json({
-
-                    success: false,
-
-                    message:
-                        (
-                            structureType === "yearly" ||
-                            structureType === "year"
-                        )
-                            ? "Year must be between 1 and 4"
-                            : "Semester must be between 1 and 8"
-
-                });
-            }
-
-
-            // ==================================================
-            // DUPLICATE CHECK
-            // ==================================================
-
-            const duplicate =
-                await Subject.findOne({
-
-                    _id: {
-                        $ne:
-                            subject._id
-                    },
-
-                    courseId:
-                        finalCourseId,
-
-                    level:
-                        selectedLevel,
-
-                    status:
-                        "active",
-
-                    name: {
-                        $regex:
-                            `^${escapeRegex(
-                                cleanName
-                            )}$`,
-                        $options: "i"
-                    }
-
-                });
-
-
-            if (duplicate) {
-
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        "Another subject with this name already exists in this year/semester"
-                });
-            }
-
-
-            // ==================================================
-            // UPDATE
-            // ==================================================
-
-            subject.courseId =
-                finalCourseId;
-
-            subject.name =
-                cleanName;
-
-            subject.code =
-                code
-                    ? String(code).trim()
-                    : "";
-
-            subject.description =
-                description
-                    ? String(description).trim()
-                    : "";
-
-            subject.level =
-                selectedLevel;
-
-
-            // ==================================================
-            // SAVE
-            // ==================================================
-
-            const updatedSubject =
-                await subject.save();
-
-
-            // ==================================================
-            // RESPONSE
-            // ==================================================
-
-            return res.json({
-
-                success: true,
-
-                message:
-                    "Subject updated successfully",
-
-                subject:
-                    updatedSubject
-
-            });
-
-
-        } catch (error) {
-
-            console.error(
-                "UPDATE SUBJECT ERROR:",
-                error
-            );
-
-            return res.status(500).json({
-
+router.put("/:id", requireAdmin, async (req, res) => {
+    try {
+        const { courseId, semester, level, name, slug, code, description } = req.body;
+
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(400).json({ success: false, message: "Invalid subject ID" });
+        }
+
+        const subject = await Subject.findById(req.params.id);
+        if (!subject) {
+            return res.status(404).json({ success: false, message: "Subject not found" });
+        }
+
+        const finalCourseId = courseId || subject.courseId;
+        if (!mongoose.Types.ObjectId.isValid(finalCourseId)) {
+            return res.status(400).json({ success: false, message: "Invalid course ID" });
+        }
+
+        const course = await Course.findById(finalCourseId);
+        if (!course) {
+            return res.status(404).json({ success: false, message: "Course not found" });
+        }
+
+        if (!name || !String(name).trim()) {
+            return res.status(400).json({ success: false, message: "Subject name is required" });
+        }
+
+        const cleanName = String(name).trim();
+        const selectedLevel = Number(level || semester || subject.level);
+        if (!Number.isInteger(selectedLevel) || selectedLevel < 1) {
+            return res.status(400).json({ success: false, message: "Valid year/semester is required" });
+        }
+
+        const structureType = String(course.structureType || "").trim().toLowerCase();
+        const maxLevel = (structureType === "yearly" || structureType === "year") ? 4 : 8;
+        if (selectedLevel > maxLevel) {
+            return res.status(400).json({
                 success: false,
-
-                message:
-                    "Failed to update subject",
-
-                error:
-                    error.message
-
+                message: (structureType === "yearly" || structureType === "year")
+                    ? "Year must be between 1 and 4"
+                    : "Semester must be between 1 and 8"
             });
         }
-    }
-);
 
+        const duplicate = await Subject.findOne({
+            _id: { $ne: subject._id },
+            courseId: finalCourseId,
+            level: selectedLevel,
+            status: "active",
+            name: { $regex: `^${escapeRegex(cleanName)}$`, $options: "i" }
+        });
+
+        if (duplicate) {
+            return res.status(400).json({
+                success: false,
+                message: "Another subject with this name already exists in this year/semester"
+            });
+        }
+
+        subject.courseId = finalCourseId;
+        subject.name = cleanName;
+        subject.slug = slug ? slugify(slug) : slugify(cleanName);
+        subject.code = code !== undefined ? String(code).trim() : subject.code;
+        subject.description = description !== undefined ? String(description).trim() : subject.description;
+        subject.level = selectedLevel;
+
+        const updatedSubject = await subject.save();
+
+        return res.json({
+            success: true,
+            message: "Subject updated successfully",
+            subject: normalizeSubject(updatedSubject)
+        });
+    } catch (error) {
+        console.error("UPDATE SUBJECT ERROR:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to update subject",
+            error: error.message
+        });
+    }
+});
 
 // ==========================================================
 // DELETE SUBJECT (ADMIN ONLY)
 // DELETE /api/subjects/:id
 // ==========================================================
-
-router.delete(
-    "/:id",
-    requireAdmin,
-    async (req, res) => {
-
-        try {
-
-            if (
-                !mongoose.Types.ObjectId.isValid(
-                    req.params.id
-                )
-            ) {
-
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        "Invalid subject ID"
-                });
-            }
-
-
-            const subject =
-                await Subject.findById(
-                    req.params.id
-                );
-
-
-            if (!subject) {
-
-                return res.status(404).json({
-                    success: false,
-                    message:
-                        "Subject not found"
-                });
-            }
-
-
-            await Subject.findByIdAndDelete(
-                req.params.id
-            );
-
-
-            return res.json({
-                success: true,
-                message:
-                    "Subject deleted successfully"
-            });
-
-
-        } catch (error) {
-
-            console.error(
-                "DELETE SUBJECT ERROR:",
-                error
-            );
-
-            return res.status(500).json({
-
-                success: false,
-
-                message:
-                    "Failed to delete subject",
-
-                error:
-                    error.message
-
-            });
+router.delete("/:id", requireAdmin, async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(400).json({ success: false, message: "Invalid subject ID" });
         }
+
+        const subject = await Subject.findById(req.params.id);
+        if (!subject) {
+            return res.status(404).json({ success: false, message: "Subject not found" });
+        }
+
+        await Subject.findByIdAndDelete(req.params.id);
+
+        await logSecurityEvent({
+            action: "DELETE_SUBJECT",
+            actor: "admin",
+            ip: req.ip,
+            details: { subjectId: req.params.id, name: subject.name }
+        });
+
+        return res.json({
+            success: true,
+            message: "Subject deleted successfully"
+        });
+    } catch (error) {
+        console.error("DELETE SUBJECT ERROR:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to delete subject",
+            error: error.message
+        });
     }
-);
-
-
-// ==========================================================
-// EXPORT
-// ==========================================================
+});
 
 module.exports = router;

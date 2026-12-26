@@ -105,6 +105,17 @@ app.use("/api/edit", editRoutes);
 app.use("/api/contributor", contributorsRoutes);
 app.use("/api/notifications", notificationRoutes);
 
+// Serve separated Admin Dashboard folder
+app.use("/dashboard", express.static(path.join(__dirname, "../dashboard")));
+
+// Clean slug URL redirect for subjects: /subject/:slug -> /subject.html?slug=:slug
+app.get("/subject/:slug", (req, res) => {
+    const slug = encodeURIComponent(String(req.params.slug || "").trim());
+    const query = new URLSearchParams(req.query);
+    if (!query.has("slug")) query.set("slug", req.params.slug);
+    return res.redirect(302, `/subject.html?${query.toString()}`);
+});
+
 // Serve frontend static assets when hosted together or in unified mode
 app.use(express.static(path.join(__dirname, "../frontend")));
 

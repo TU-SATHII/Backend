@@ -1,4 +1,61 @@
 const mongoose = require("mongoose");
+const slugify = require("../utils/slugify");
+
+const chapterSchema = new mongoose.Schema(
+    {
+        number: {
+            type: Number,
+            required: true,
+            min: 1
+        },
+
+        title: {
+            type: String,
+            required: true,
+            trim: true
+        },
+
+        slug: {
+            type: String,
+            trim: true,
+            lowercase: true
+        },
+
+        summary: {
+            type: String,
+            default: "",
+            trim: true
+        },
+
+        content: {
+            type: String,
+            default: ""
+        },
+
+        pdfUrl: {
+            type: String,
+            default: "",
+            trim: true
+        },
+
+        order: {
+            type: Number,
+            default: 0
+        }
+    },
+    {
+        timestamps: true
+    }
+);
+
+chapterSchema.pre("validate", function () {
+    if (!this.slug && this.title) {
+        this.slug = slugify(this.title);
+    }
+    if (!this.order && this.number) {
+        this.order = this.number;
+    }
+});
 
 const subjectSchema = new mongoose.Schema(
     {
@@ -12,6 +69,13 @@ const subjectSchema = new mongoose.Schema(
             type: String,
             required: true,
             trim: true
+        },
+
+        slug: {
+            type: String,
+            trim: true,
+            lowercase: true,
+            index: true
         },
 
         code: {
@@ -32,6 +96,11 @@ const subjectSchema = new mongoose.Schema(
             required: true
         },
 
+        chapters: {
+            type: [chapterSchema],
+            default: []
+        },
+
         status: {
             type: String,
             default: "active"
@@ -41,6 +110,12 @@ const subjectSchema = new mongoose.Schema(
         timestamps: true
     }
 );
+
+subjectSchema.pre("save", function () {
+    if (!this.slug || this.isModified("name")) {
+        this.slug = slugify(this.name);
+    }
+});
 
 const Subject = mongoose.model("Subject", subjectSchema);
 
