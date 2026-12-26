@@ -44,7 +44,8 @@ const defaultAllowedOrigins = [
     "http://127.0.0.1",
     "http://localhost:3000",
     "http://localhost:5500",
-    "http://127.0.0.1:5500"
+    "http://127.0.0.1:5500",
+    "https://admin-tu-sathii.vercel.app"
 ];
 
 const envAllowedOrigins = process.env.ALLOWED_ORIGINS
