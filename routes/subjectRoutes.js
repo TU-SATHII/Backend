@@ -20,6 +20,36 @@ function escapeRegex(value) {
     return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function normalizeSyllabus(raw) {
+    const s = raw && typeof raw === "object" ? raw : {};
+    const units = Array.isArray(s.units)
+        ? s.units
+              .filter(u => u && String(u.title || "").trim())
+              .map((u, idx) => ({
+                  ...(u._id ? { _id: u._id } : {}),
+                  unitNumber: Number(u.unitNumber) || idx + 1,
+                  title: String(u.title || "").trim(),
+                  hours: String(u.hours || "").trim(),
+                  content: String(u.content || "").trim()
+              }))
+              .sort((a, b) => a.unitNumber - b.unitNumber)
+        : [];
+    return {
+        university: String(s.university || "Tribhuvan University").trim(),
+        faculty: String(s.faculty || "").trim(),
+        program: String(s.program || "").trim(),
+        natureOfCourse: String(s.natureOfCourse || "").trim(),
+        fullMarks: String(s.fullMarks || "").trim(),
+        passMarks: String(s.passMarks || "").trim(),
+        creditHours: String(s.creditHours || "").trim(),
+        courseDescription: String(s.courseDescription || "").trim(),
+        courseObjective: String(s.courseObjective || "").trim(),
+        units,
+        labWorks: String(s.labWorks || "").trim(),
+        textBooks: String(s.textBooks || "").trim()
+    };
+}
+
 function normalizeSubject(doc) {
     const obj = doc && doc.toObject ? doc.toObject() : { ...doc };
     obj.slug = obj.slug || slugify(obj.name);
@@ -33,6 +63,7 @@ function normalizeSubject(doc) {
             }))
             .sort((a, b) => (a.order || a.number || 0) - (b.order || b.number || 0));
     }
+    obj.syllabus = normalizeSyllabus(obj.syllabus);
     return obj;
 }
 
@@ -508,6 +539,78 @@ router.delete("/:id/chapters/:chapterId", requireAdmin, async (req, res) => {
     } catch (error) {
         console.error("DELETE CHAPTER ERROR:", error);
         return res.status(500).json({ success: false, message: "Failed to delete chapter", error: error.message });
+    }
+});
+
+// ==========================================================
+// GET SUBJECT SYLLABUS
+// GET /api/subjects/:id/syllabus
+// ==========================================================
+router.get("/:id/syllabus", async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(400).json({ success: false, message: "Invalid subject ID" });
+        }
+        const subject = await Subject.findById(req.params.id);
+        if (!subject) {
+            return res.status(404).json({ success: false, message: "Subject not found" });
+        }
+        return res.json({
+            success: true,
+            syllabus: normalizeSyllabus(subject.syllabus)
+        });
+    } catch (error) {
+        console.error("GET SYLLABUS ERROR:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to fetch syllabus",
+            error: error.message
+        });
+    }
+});
+
+// ==========================================================
+// UPDATE SUBJECT SYLLABUS (ADMIN ONLY)
+// PUT /api/subjects/:id/syllabus
+// ==========================================================
+router.put("/:id/syllabus", requireAdmin, async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(400).json({ success: false, message: "Invalid subject ID" });
+        }
+        const subject = await Subject.findById(req.params.id);
+        if (!subject) {
+            return res.status(404).json({ success: false, message: "Subject not found" });
+        }
+
+        subject.syllabus = normalizeSyllabus(req.body);
+        const saved = await subject.save();
+
+        await logSecurityEvent({
+            action: "UPDATE_SUBJECT_SYLLABUS",
+            actor: "admin",
+            ip: req.ip,
+            details: {
+                subjectId: subject._id,
+                subjectName: subject.name,
+                unitCount: saved.syllabus?.units?.length || 0
+            }
+        });
+
+        const normalized = normalizeSubject(saved);
+        return res.json({
+            success: true,
+            message: "Syllabus saved successfully",
+            syllabus: normalized.syllabus,
+            subject: normalized
+        });
+    } catch (error) {
+        console.error("UPDATE SYLLABUS ERROR:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to save syllabus",
+            error: error.message
+        });
     }
 });
 

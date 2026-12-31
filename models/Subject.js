@@ -48,6 +48,97 @@ const chapterSchema = new mongoose.Schema(
     }
 );
 
+const syllabusUnitSchema = new mongoose.Schema(
+    {
+        unitNumber: {
+            type: Number,
+            required: true,
+            min: 1
+        },
+        title: {
+            type: String,
+            required: true,
+            trim: true
+        },
+        hours: {
+            type: String,
+            default: "",
+            trim: true
+        },
+        content: {
+            type: String,
+            default: "",
+            trim: true
+        }
+    },
+    { _id: true }
+);
+
+const syllabusSchema = new mongoose.Schema(
+    {
+        university: {
+            type: String,
+            default: "Tribhuvan University",
+            trim: true
+        },
+        faculty: {
+            type: String,
+            default: "",
+            trim: true
+        },
+        program: {
+            type: String,
+            default: "",
+            trim: true
+        },
+        natureOfCourse: {
+            type: String,
+            default: "",
+            trim: true
+        },
+        fullMarks: {
+            type: String,
+            default: "",
+            trim: true
+        },
+        passMarks: {
+            type: String,
+            default: "",
+            trim: true
+        },
+        creditHours: {
+            type: String,
+            default: "",
+            trim: true
+        },
+        courseDescription: {
+            type: String,
+            default: "",
+            trim: true
+        },
+        courseObjective: {
+            type: String,
+            default: "",
+            trim: true
+        },
+        units: {
+            type: [syllabusUnitSchema],
+            default: []
+        },
+        labWorks: {
+            type: String,
+            default: "",
+            trim: true
+        },
+        textBooks: {
+            type: String,
+            default: "",
+            trim: true
+        }
+    },
+    { _id: false }
+);
+
 chapterSchema.pre("validate", function () {
     if (!this.slug && this.title) {
         this.slug = slugify(this.title);
@@ -99,6 +190,11 @@ const subjectSchema = new mongoose.Schema(
         chapters: {
             type: [chapterSchema],
             default: []
+        },
+
+        syllabus: {
+            type: syllabusSchema,
+            default: () => ({ units: [] })
         },
 
         status: {
