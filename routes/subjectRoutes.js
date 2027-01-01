@@ -50,6 +50,69 @@ function normalizeSyllabus(raw) {
     };
 }
 
+function normalizeQuestionBank(raw) {
+    const b = raw && typeof raw === "object" ? raw : {};
+    let qRunning = 1;
+    const sections = Array.isArray(b.sections)
+        ? b.sections
+              .filter(sec => sec && (String(sec.title || "").trim() || (Array.isArray(sec.questions) && sec.questions.length > 0)))
+              .map(sec => ({
+                  ...(sec._id ? { _id: sec._id } : {}),
+                  title: String(sec.title || "Section A").trim(),
+                  instruction: String(sec.instruction || "").trim(),
+                  questions: Array.isArray(sec.questions)
+                      ? sec.questions
+                            .filter(q => q && String(q.text || "").trim())
+                            .map(q => {
+                                const num = Number(q.number) || qRunning;
+                                qRunning = num + 1;
+                                return {
+                                    ...(q._id ? { _id: q._id } : {}),
+                                    number: num,
+                                    text: String(q.text || "").trim(),
+                                    marks: String(q.marks || "").trim()
+                                };
+                            })
+                      : []
+              }))
+        : [];
+
+    return {
+        ...(b._id ? { _id: b._id } : {}),
+        title: String(b.title || "").trim(),
+        year: String(b.year || "").trim(),
+        university: String(b.university || "Tribhuvan University").trim(),
+        faculty: String(b.faculty || "").trim(),
+        examTitle: String(b.examTitle || "").trim(),
+        levelInfo: String(b.levelInfo || "").trim(),
+        programInfo: String(b.programInfo || "").trim(),
+        subjectTitle: String(b.subjectTitle || "").trim(),
+        fullMarks: String(b.fullMarks || "").trim(),
+        passMarks: String(b.passMarks || "").trim(),
+        time: String(b.time || "3 Hours").trim(),
+        instructions: String(
+            b.instructions !== undefined
+                ? b.instructions
+                : "Candidates are required to give their answers in their own words as far as practicable.\nThe figures in the margin indicate full marks."
+        ).trim(),
+        sections,
+        order: Number(b.order) || 0,
+        ...(b.createdAt ? { createdAt: b.createdAt } : {}),
+        ...(b.updatedAt ? { updatedAt: b.updatedAt } : {})
+    };
+}
+
+function normalizeQuestionBanks(list) {
+    if (!Array.isArray(list)) return [];
+    return list
+        .map(normalizeQuestionBank)
+        .filter(b => b.title)
+        .sort((a, b) => {
+            if ((a.order || 0) !== (b.order || 0)) return (a.order || 0) - (b.order || 0);
+            return String(b.year || "").localeCompare(String(a.year || ""), undefined, { numeric: true });
+        });
+}
+
 function normalizeSubject(doc) {
     const obj = doc && doc.toObject ? doc.toObject() : { ...doc };
     obj.slug = obj.slug || slugify(obj.name);
@@ -64,6 +127,7 @@ function normalizeSubject(doc) {
             .sort((a, b) => (a.order || a.number || 0) - (b.order || b.number || 0));
     }
     obj.syllabus = normalizeSyllabus(obj.syllabus);
+    obj.questionBanks = normalizeQuestionBanks(obj.questionBanks);
     return obj;
 }
 
@@ -609,6 +673,182 @@ router.put("/:id/syllabus", requireAdmin, async (req, res) => {
         return res.status(500).json({
             success: false,
             message: "Failed to save syllabus",
+            error: error.message
+        });
+    }
+});
+
+// ==========================================================
+// QUESTION BANKS PER SUBJECT
+// GET /api/subjects/:id/question-banks
+// ==========================================================
+router.get("/:id/question-banks", async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(400).json({ success: false, message: "Invalid subject ID" });
+        }
+        const subject = await Subject.findById(req.params.id);
+        if (!subject) {
+            return res.status(404).json({ success: false, message: "Subject not found" });
+        }
+        return res.json({
+            success: true,
+            questionBanks: normalizeQuestionBanks(subject.questionBanks)
+        });
+    } catch (error) {
+        console.error("GET QUESTION BANKS ERROR:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to fetch question banks",
+            error: error.message
+        });
+    }
+});
+
+// POST /api/subjects/:id/question-banks (ADMIN ONLY)
+router.post("/:id/question-banks", requireAdmin, async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(400).json({ success: false, message: "Invalid subject ID" });
+        }
+        const subject = await Subject.findById(req.params.id);
+        if (!subject) {
+            return res.status(404).json({ success: false, message: "Subject not found" });
+        }
+
+        const clean = normalizeQuestionBank(req.body);
+        if (!clean.title) {
+            return res.status(400).json({ success: false, message: "Question bank title is required" });
+        }
+
+        subject.questionBanks.push(clean);
+        const saved = await subject.save();
+
+        await logSecurityEvent({
+            action: "ADD_QUESTION_BANK",
+            actor: "admin",
+            ip: req.ip,
+            details: { subjectId: subject._id, subjectName: subject.name, title: clean.title }
+        });
+
+        const normalized = normalizeSubject(saved);
+        return res.status(201).json({
+            success: true,
+            message: "Question bank added successfully",
+            questionBanks: normalized.questionBanks,
+            subject: normalized
+        });
+    } catch (error) {
+        console.error("ADD QUESTION BANK ERROR:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to add question bank",
+            error: error.message
+        });
+    }
+});
+
+// PUT /api/subjects/:id/question-banks/:bankId (ADMIN ONLY)
+router.put("/:id/question-banks/:bankId", requireAdmin, async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(400).json({ success: false, message: "Invalid subject ID" });
+        }
+        const subject = await Subject.findById(req.params.id);
+        if (!subject) {
+            return res.status(404).json({ success: false, message: "Subject not found" });
+        }
+
+        const bank = subject.questionBanks.id(req.params.bankId);
+        if (!bank) {
+            return res.status(404).json({ success: false, message: "Question bank not found" });
+        }
+
+        const clean = normalizeQuestionBank(req.body);
+        if (!clean.title) {
+            return res.status(400).json({ success: false, message: "Question bank title is required" });
+        }
+
+        bank.title = clean.title;
+        bank.year = clean.year;
+        bank.university = clean.university;
+        bank.faculty = clean.faculty;
+        bank.examTitle = clean.examTitle;
+        bank.levelInfo = clean.levelInfo;
+        bank.programInfo = clean.programInfo;
+        bank.subjectTitle = clean.subjectTitle;
+        bank.fullMarks = clean.fullMarks;
+        bank.passMarks = clean.passMarks;
+        bank.time = clean.time;
+        bank.instructions = clean.instructions;
+        bank.sections = clean.sections;
+        bank.order = clean.order;
+
+        const saved = await subject.save();
+
+        await logSecurityEvent({
+            action: "UPDATE_QUESTION_BANK",
+            actor: "admin",
+            ip: req.ip,
+            details: { subjectId: subject._id, bankId: req.params.bankId, title: clean.title }
+        });
+
+        const normalized = normalizeSubject(saved);
+        return res.json({
+            success: true,
+            message: "Question bank updated successfully",
+            questionBanks: normalized.questionBanks,
+            subject: normalized
+        });
+    } catch (error) {
+        console.error("UPDATE QUESTION BANK ERROR:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to update question bank",
+            error: error.message
+        });
+    }
+});
+
+// DELETE /api/subjects/:id/question-banks/:bankId (ADMIN ONLY)
+router.delete("/:id/question-banks/:bankId", requireAdmin, async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(400).json({ success: false, message: "Invalid subject ID" });
+        }
+        const subject = await Subject.findById(req.params.id);
+        if (!subject) {
+            return res.status(404).json({ success: false, message: "Subject not found" });
+        }
+
+        const bank = subject.questionBanks.id(req.params.bankId);
+        if (!bank) {
+            return res.status(404).json({ success: false, message: "Question bank not found" });
+        }
+
+        const deletedTitle = bank.title;
+        bank.deleteOne();
+        const saved = await subject.save();
+
+        await logSecurityEvent({
+            action: "DELETE_QUESTION_BANK",
+            actor: "admin",
+            ip: req.ip,
+            details: { subjectId: subject._id, bankId: req.params.bankId, title: deletedTitle }
+        });
+
+        const normalized = normalizeSubject(saved);
+        return res.json({
+            success: true,
+            message: "Question bank deleted successfully",
+            questionBanks: normalized.questionBanks,
+            subject: normalized
+        });
+    } catch (error) {
+        console.error("DELETE QUESTION BANK ERROR:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to delete question bank",
             error: error.message
         });
     }

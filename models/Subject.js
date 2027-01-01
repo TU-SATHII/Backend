@@ -139,6 +139,120 @@ const syllabusSchema = new mongoose.Schema(
     { _id: false }
 );
 
+const questionItemSchema = new mongoose.Schema(
+    {
+        number: {
+            type: Number,
+            default: 1
+        },
+        text: {
+            type: String,
+            required: true,
+            trim: true
+        },
+        marks: {
+            type: String,
+            default: "",
+            trim: true
+        }
+    },
+    { _id: true }
+);
+
+const questionSectionSchema = new mongoose.Schema(
+    {
+        title: {
+            type: String,
+            default: "Section A",
+            trim: true
+        },
+        instruction: {
+            type: String,
+            default: "",
+            trim: true
+        },
+        questions: {
+            type: [questionItemSchema],
+            default: []
+        }
+    },
+    { _id: true }
+);
+
+const questionBankSchema = new mongoose.Schema(
+    {
+        title: {
+            type: String,
+            required: true,
+            trim: true
+        },
+        year: {
+            type: String,
+            default: "",
+            trim: true
+        },
+        university: {
+            type: String,
+            default: "Tribhuvan University",
+            trim: true
+        },
+        faculty: {
+            type: String,
+            default: "",
+            trim: true
+        },
+        examTitle: {
+            type: String,
+            default: "",
+            trim: true
+        },
+        levelInfo: {
+            type: String,
+            default: "",
+            trim: true
+        },
+        programInfo: {
+            type: String,
+            default: "",
+            trim: true
+        },
+        subjectTitle: {
+            type: String,
+            default: "",
+            trim: true
+        },
+        fullMarks: {
+            type: String,
+            default: "",
+            trim: true
+        },
+        passMarks: {
+            type: String,
+            default: "",
+            trim: true
+        },
+        time: {
+            type: String,
+            default: "3 Hours",
+            trim: true
+        },
+        instructions: {
+            type: String,
+            default: "Candidates are required to give their answers in their own words as far as practicable.\nThe figures in the margin indicate full marks.",
+            trim: true
+        },
+        sections: {
+            type: [questionSectionSchema],
+            default: []
+        },
+        order: {
+            type: Number,
+            default: 0
+        }
+    },
+    { timestamps: true }
+);
+
 chapterSchema.pre("validate", function () {
     if (!this.slug && this.title) {
         this.slug = slugify(this.title);
@@ -195,6 +309,11 @@ const subjectSchema = new mongoose.Schema(
         syllabus: {
             type: syllabusSchema,
             default: () => ({ units: [] })
+        },
+
+        questionBanks: {
+            type: [questionBankSchema],
+            default: []
         },
 
         status: {
