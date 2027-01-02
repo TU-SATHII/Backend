@@ -1,0 +1,27 @@
+version: "3.9"
+
+services:
+  express-app:
+    image: shrisant/tu-sathii-backend:latest
+    container_name: tusathi-backend
+    ports:
+      - "5000:5000"
+    env_file:
+      - .env
+    restart: unless-stopped
+    depends_on:
+      - mongo
+    environment:
+      MONGO_URI: mongodb://mongo:27017/tusathi   # Adjust database name
+
+  mongo:
+    image: mongo:6.0
+    container_name: mongo-db
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+
+volumes:
+  mongo-data:
