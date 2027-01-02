@@ -93,18 +93,18 @@ app.use(mongoSanitize);
 app.use("/api", globalLimiter);
 
 // Routes
-app.use("/api/auth", authRoutes);
-app.use("/api/scraper", scraperRoutes);
-app.use("/api/courses", courseRoutes);
-app.use("/api/subjects", subjectRoutes);
-app.use("/api/resources", resourceRoutes);
-app.use("/api/messages", messageRoutes);
-app.use("/api/subscribers", subscriberRoutes);
-app.use("/api/contributions", contributionRoutes);
-app.use("/api/notices", noticeRoutes);
-app.use("/api/edit", editRoutes);
-app.use("/api/contributor", contributorsRoutes);
-app.use("/api/notifications", notificationRoutes);
+app.use("/auth", authRoutes);
+app.use("/scraper", scraperRoutes);
+app.use("/courses", courseRoutes);
+app.use("/subjects", subjectRoutes);
+app.use("/resources", resourceRoutes);
+app.use("/messages", messageRoutes);
+app.use("/subscribers", subscriberRoutes);
+app.use("/contributions", contributionRoutes);
+app.use("/notices", noticeRoutes);
+app.use("/edit", editRoutes);
+app.use("/contributor", contributorsRoutes);
+app.use("/notifications", notificationRoutes);
 
 // Serve separated Admin Dashboard folder
 app.use("/dashboard", express.static(path.join(__dirname, "../dashboard")));
